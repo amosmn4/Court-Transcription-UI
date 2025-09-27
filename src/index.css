@@ -1,0 +1,41 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/* Custom legal system styles */
+@layer base {
+  body {
+    @apply font-sans text-gray-900 bg-gray-50;
+  }
+
+  .legal-document {
+    @apply leading-relaxed;
+    font-family: var(--font-legal, serif);
+  }
+
+  .official-header {
+    @apply font-bold;
+    color: var(--court-blue, #1e40af);
+  }
+}
+
+@layer components {
+  .btn-primary {
+    @apply text-white px-4 py-2 rounded-md hover:bg-blue-700 focus:ring-2 focus:ring-blue-500;
+    background-color: var(--court-blue, #1e40af);
+  }
+
+  .btn-secondary {
+    @apply bg-gray-200 text-gray-800 px-4 py-2 rounded-md hover:bg-gray-300 focus:ring-2 focus:ring-gray-400;
+  }
+
+  .card {
+    @apply bg-white rounded-lg shadow-md p-6 border border-gray-200;
+  }
+
+  .form-input {
+    @apply border-gray-300 rounded-md;
+    --tw-ring-color: var(--court-blue, #1e40af);
+    border-color: var(--court-blue, #1e40af);
+  }
+}

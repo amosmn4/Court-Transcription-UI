@@ -1,0 +1,38 @@
+// src/components/layout/AppLayout.tsx
+import React, { ReactNode, useState } from 'react';
+import { Header } from './Header';
+import { Sidebar } from './Sidebar';
+import { MobileMenu } from './MobileMenu';
+
+interface AppLayoutProps {
+  children: ReactNode;
+}
+
+export const AppLayout: React.FC<AppLayoutProps> = ({ children }) => {
+  const [sidebarOpen, setSidebarOpen] = useState(false);
+
+  return (
+    <div className="h-screen flex overflow-hidden bg-gray-100">
+      {/* Mobile menu */}
+      <MobileMenu isOpen={sidebarOpen} onClose={() => setSidebarOpen(false)} />
+
+      {/* Desktop sidebar */}
+      <Sidebar />
+
+      {/* Main content area */}
+      <div className="flex flex-col w-0 flex-1 overflow-hidden">
+        {/* Header */}
+        <Header onMenuClick={() => setSidebarOpen(true)} />
+
+        {/* Main content */}
+        <main className="flex-1 relative overflow-y-auto focus:outline-none">
+          <div className="py-6">
+            <div className="max-w-7xl mx-auto px-4 sm:px-6 md:px-8">
+              {children}
+            </div>
+          </div>
+        </main>
+      </div>
+    </div>
+  );
+};
