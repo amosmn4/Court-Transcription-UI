@@ -1,0 +1,70 @@
+#### Backend Integration Points 
+## Authentication Endpoints:
+## python
+
+POST   /auth/login             # Authenticate user (email/username + password)
+GET    /auth/me                # Get current authenticated user
+POST   /auth/logout            # Logout user
+POST   /auth/refresh           # Refresh JWT access token
+POST   /auth/register          # (Optional) Register new user
+POST   /auth/change-password   # Change password
+POST   /auth/password-reset-request  # Request password reset
+POST   /auth/password-reset          # Reset password using token
+POST   /auth/verify-email            # Verify email (if enabled)
+
+
+
+
+###### Session Management Endpoints: 
+## python
+
+GET     /sessions                          # List sessions (supports filters, pagination, sort)
+POST    /sessions                          # Create new session
+GET     /sessions/{session_id}             # Get session details
+PUT     /sessions/{session_id}             # Update session
+PATCH   /sessions/{session_id}/status      # Update session status (scheduled → in_progress → completed)
+DELETE  /sessions/{session_id}             # Delete session
+GET     /sessions/stats                    # Aggregate statistics
+GET     /sessions/assigned                 # Sessions assigned to current judge
+GET     /sessions/case/{case_number}       # Sessions by case number
+GET     /sessions/{session_id}/transcripts # Transcripts for a session
+GET     /users?role=judge                  # List judges
+
+
+
+###### Transcript Processing Endpoints:
+## python
+
+POST   /transcriptions/upload                    # Upload audio for transcription
+GET    /transcripts                              # List transcripts (with filters pagination)
+GET    /transcripts/{id}                         # Transcript details
+GET    /transcripts/{id}/audio                   # Signed audio URL
+PUT    /transcripts/{id}/segments/{segment_id}   # Update transcript segment text
+POST   /transcripts/{id}/verify                  # Verify transcript
+POST   /transcripts/{id}/unverify                # Unverify transcript
+GET    /transcripts/{id}/download?format=txt|pdf|docx  # Download in multiple formats
+GET    /transcripts/{id}/status                  # Processing status
+POST   /transcripts/{id}/retry                   # Retry failed transcription
+GET    /transcripts/stats                        # Transcript statistics
+GET    /transcripts/search?q=...&session_id=...  # Full-text transcript search
+
+
+
+###### WebSocket Events for Real-time Updates:
+## python
+# WebSocket endpoint: /ws
+// Transcript status updates
+{
+  "type": "transcript_status_update",
+  "transcript_id": 123,
+  "status": "completed",
+  "progress": 100
+}
+
+// Session status updates
+{
+  "type": "session_update", 
+  "session_id": "SES-2024-001",
+  "status": "in_progress"
+}
+

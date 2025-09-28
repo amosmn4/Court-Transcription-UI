@@ -7,3 +7,14 @@ export type User = {
   name?: string;
   created_at: string;
 };
+
+export interface LoginCredentials {
+  email: string;
+  password: string;
+}
+
+export interface LoginResponse {
+  access_token: string;
+  user: User;
+  token_type?: string; // Optional, in case the backend doesn't always return it
+}

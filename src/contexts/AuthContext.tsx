@@ -1,15 +1,13 @@
 // src/contexts/AuthContext.tsx
 import React, { createContext, useContext, useReducer, useEffect, ReactNode } from 'react';
 import { User } from '../types/user.types';
-import { UserRole } from '../constants/user.constants';
-import authService from '../services/auth.service'; // ✅ default import
-import type { LoginCredentials } from '../services/auth.service'; 
+import { authService } from '../services/auth.service';
+import { apiClientService } from '../services/api.client';
+import type { LoginCredentials } from '../types/auth.types';
 import { getAuthToken, setAuthToken, removeAuthToken } from '../utils/auth.utils';
 import { getErrorMessage } from '../utils/error.utils';
 
-/* ... rest of file unchanged ... */
-
-// Auth state interface
+// ---- Auth state ----
 interface AuthState {
   user: User | null;
   isAuthenticated: boolean;
@@ -17,7 +15,6 @@ interface AuthState {
   error: string | null;
 }
 
-// Auth actions
 type AuthAction =
   | { type: 'AUTH_START' }
   | { type: 'AUTH_SUCCESS'; payload: User }
@@ -25,7 +22,6 @@ type AuthAction =
   | { type: 'AUTH_LOGOUT' }
   | { type: 'AUTH_CLEAR_ERROR' };
 
-// Initial state
 const initialState: AuthState = {
   user: null,
   isAuthenticated: false,
@@ -33,139 +29,99 @@ const initialState: AuthState = {
   error: null,
 };
 
-// Auth reducer
 const authReducer = (state: AuthState, action: AuthAction): AuthState => {
   switch (action.type) {
     case 'AUTH_START':
-      return {
-        ...state,
-        isLoading: true,
-        error: null,
-      };
+      return { ...state, isLoading: true, error: null };
     case 'AUTH_SUCCESS':
-      return {
-        ...state,
-        user: action.payload,
-        isAuthenticated: true,
-        isLoading: false,
-        error: null,
-      };
+      return { ...state, user: action.payload, isAuthenticated: true, isLoading: false, error: null };
     case 'AUTH_FAILURE':
-      return {
-        ...state,
-        user: null,
-        isAuthenticated: false,
-        isLoading: false,
-        error: action.payload,
-      };
+      return { ...state, user: null, isAuthenticated: false, isLoading: false, error: action.payload };
     case 'AUTH_LOGOUT':
-      return {
-        ...state,
-        user: null,
-        isAuthenticated: false,
-        isLoading: false,
-        error: null,
-      };
+      return { ...state, user: null, isAuthenticated: false, isLoading: false, error: null };
     case 'AUTH_CLEAR_ERROR':
-      return {
-        ...state,
-        error: null,
-      };
+      return { ...state, error: null };
     default:
       return state;
   }
 };
 
-// Auth context interface
+// ---- Context contract ----
 interface AuthContextType extends AuthState {
   login: (credentials: LoginCredentials) => Promise<void>;
   logout: () => void;
   clearError: () => void;
 }
 
-// Create context
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
-// Auth provider props
 interface AuthProviderProps {
   children: ReactNode;
 }
 
-// Auth provider component
 export const AuthProvider: React.FC<AuthProviderProps> = ({ children }) => {
   const [state, dispatch] = useReducer(authReducer, initialState);
 
-  // Check for existing auth on app load
+  // Boot: if a token exists, set header + fetch /auth/me
   useEffect(() => {
     const initializeAuth = async () => {
       const token = getAuthToken();
-      if (token) {
-        dispatch({ type: 'AUTH_START' });
-        try {
-          // Verify token and get user info
-          const user = await authService.getCurrentUser();
-          dispatch({ type: 'AUTH_SUCCESS', payload: user });
-        } catch (error) {
-          // Token is invalid, remove it
-          removeAuthToken();
-          dispatch({ type: 'AUTH_FAILURE', payload: 'Session expired' });
-        }
+      if (!token) return;
+
+      dispatch({ type: 'AUTH_START' });
+      try {
+        apiClientService.setAuthToken(token); // ensure axios includes token
+        const user = await authService.getCurrentUser();
+        dispatch({ type: 'AUTH_SUCCESS', payload: user });
+      } catch {
+        removeAuthToken();
+        apiClientService.setAuthToken(undefined);
+        dispatch({ type: 'AUTH_FAILURE', payload: 'Session expired' });
       }
     };
 
     initializeAuth();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Login function
   const login = async (credentials: LoginCredentials): Promise<void> => {
     dispatch({ type: 'AUTH_START' });
     try {
-      const response = await authService.login(credentials);
-      setAuthToken(response.access_token);
-      dispatch({
-        type: 'AUTH_SUCCESS',
-        payload: {
-          ...response.user,
-          id: Number(response.user.id),
-        },
-      });
-    } catch (error) {
-      const errorMessage = getErrorMessage(error);
+      const { access_token, user } = await authService.login(credentials);
+      // Persist token; authService already set axios header internally
+      setAuthToken(access_token);
+      dispatch({ type: 'AUTH_SUCCESS', payload: user }); // user.id is already number in FE type
+    } catch (err) {
+      const errorMessage = getErrorMessage(err);
       dispatch({ type: 'AUTH_FAILURE', payload: errorMessage });
-      throw error;
+      throw err;
     }
   };
 
-  // Logout function
   const logout = (): void => {
+    // Best-effort server call; always clear local token/state
+    authService.logout().catch(() => {});
     removeAuthToken();
+    apiClientService.setAuthToken(undefined);
     dispatch({ type: 'AUTH_LOGOUT' });
   };
 
-  // Clear error function
   const clearError = (): void => {
     dispatch({ type: 'AUTH_CLEAR_ERROR' });
   };
 
-  const contextValue: AuthContextType = {
+  const value: AuthContextType = {
     ...state,
     login,
     logout,
     clearError,
   };
 
-  return (
-    <AuthContext.Provider value={contextValue}>
-      {children}
-    </AuthContext.Provider>
-  );
+  return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 };
 
-// Custom hook to use auth context
 export const useAuth = (): AuthContextType => {
-  const context = useContext(AuthContext);
-  if (context === undefined) {
-    throw new Error('useAuth must be used within an AuthProvider');
-  }
-  return context;
+  const ctx = useContext(AuthContext);
+  if (!ctx) throw new Error('useAuth must be used within an AuthProvider');
+  return ctx;
 };

@@ -1,5 +1,5 @@
 // src/pages/transcripts/TranscriptListPage.tsx
-import React, { useState, useEffect } from 'react';
+import React, { useState, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   MagnifyingGlassIcon,
@@ -9,215 +9,99 @@ import {
   CheckBadgeIcon,
   ClockIcon,
   ExclamationTriangleIcon,
+  PlayIcon,
 } from '@heroicons/react/24/outline';
 import { Button } from '../../components/common/Button';
 import { Input } from '../../components/common/Input';
 import { Card } from '../../components/common/Card';
 import { LoadingSpinner } from '../../components/common/LoadingSpinner';
+import { Alert } from '../../components/common/Alert';
 import { useAuth } from '../../contexts/AuthContext';
-import { Transcript } from '../../types/transcript.types';
-import { CourtSession } from '../../types/session.types';
+import { useTranscripts, useTranscriptStats, useDownloadTranscript } from '../../hooks/useTranscripts';
+import { usePolling } from '../../hooks/usePolling';
+import { TranscriptWithSession } from '../../services/transcript.service';
 import { formatDate, formatDuration } from '../../utils/format.utils';
 import { ROUTES, buildRoute } from '../../constants/routes.constants';
-import { TRANSCRIPT_STATUS, TRANSCRIPT_STATUS_COLORS } from '../../constants/transcript.constants';
+import { TRANSCRIPT_STATUS_COLORS } from '../../constants/transcript.constants';
 import { clsx } from 'clsx';
-
-interface TranscriptWithSession extends Transcript {
-  session?: CourtSession;
-  status: 'processing' | 'completed' | 'verified' | 'failed';
-}
 
 const TranscriptListPage: React.FC = () => {
   const navigate = useNavigate();
   const { user } = useAuth();
   
-  const [transcripts, setTranscripts] = useState<TranscriptWithSession[]>([]);
-  const [filteredTranscripts, setFilteredTranscripts] = useState<TranscriptWithSession[]>([]);
-  const [isLoading, setIsLoading] = useState(true);
+  // State for filters
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<string>('all');
-  const [sortBy, setSortBy] = useState<'date' | 'case' | 'status'>('date');
+  const [sortBy, setSortBy] = useState<'created_at' | 'confidence_score' | 'duration'>('created_at');
+  const [sortOrder, setSortOrder] = useState<'asc' | 'desc'>('desc');
+  const [currentPage, setCurrentPage] = useState(1);
 
-  // Load transcripts on component mount
-  useEffect(() => {
-    loadTranscripts();
-  }, []);
+  // Memoized query parameters
+  const queryParams = useMemo(() => {
+    const params: any = {
+      page: currentPage,
+      per_page: 20,
+      sort_by: sortBy,
+      sort_order: sortOrder,
+    };
 
-  // Filter and sort transcripts when search/filters change
-  useEffect(() => {
-    let filtered = [...transcripts];
+    if (searchQuery.trim()) params.search = searchQuery.trim();
+    if (statusFilter !== 'all') params.status = statusFilter;
 
-    // Apply search filter
-    if (searchQuery) {
-      filtered = filtered.filter(
-        (transcript) =>
-          transcript.session?.case_number.toLowerCase().includes(searchQuery.toLowerCase()) ||
-          transcript.session_id.toLowerCase().includes(searchQuery.toLowerCase()) ||
-          transcript.session?.judge?.email.toLowerCase().includes(searchQuery.toLowerCase())
-      );
+    return params;
+  }, [searchQuery, statusFilter, sortBy, sortOrder, currentPage]);
+
+  // API queries
+  const {
+    data: transcriptsData,
+    isLoading: isLoadingTranscripts,
+    error: transcriptsError,
+    refetch: refetchTranscripts
+  } = useTranscripts(queryParams);
+
+  const {
+    data: stats,
+    isLoading: isLoadingStats,
+    error: statsError
+  } = useTranscriptStats();
+
+  // Download mutation
+  const downloadMutation = useDownloadTranscript();
+
+  // Enable polling for real-time updates (especially for processing status)
+  usePolling(true, 30000); // Poll every 30 seconds
+
+  // Reset page when filters change
+  React.useEffect(() => {
+    setCurrentPage(1);
+  }, [searchQuery, statusFilter, sortBy, sortOrder]);
+
+  // Handle pagination
+  const handlePageChange = (newPage: number) => {
+    setCurrentPage(newPage);
+  };
+
+  // Handle sort change
+  const handleSortChange = (newSortBy: typeof sortBy) => {
+    if (newSortBy === sortBy) {
+      setSortOrder(sortOrder === 'asc' ? 'desc' : 'asc');
+    } else {
+      setSortBy(newSortBy);
+      setSortOrder('desc');
     }
+  };
 
-    // Apply status filter
-    if (statusFilter !== 'all') {
-      filtered = filtered.filter((transcript) => transcript.status === statusFilter);
-    }
-
-    // Apply sorting
-    filtered.sort((a, b) => {
-      switch (sortBy) {
-        case 'case':
-          return (a.session?.case_number || '').localeCompare(b.session?.case_number || '');
-        case 'status':
-          return a.status.localeCompare(b.status);
-        case 'date':
-        default:
-          return new Date(b.created_at).getTime() - new Date(a.created_at).getTime();
-      }
-    });
-
-    setFilteredTranscripts(filtered);
-  }, [transcripts, searchQuery, statusFilter, sortBy]);
-
-  // Mock function to load transcripts (replace with real API call)
-  const loadTranscripts = async () => {
-    setIsLoading(true);
-    
+  // Handle download
+  const handleDownload = async (transcriptId: number, format: 'txt' | 'pdf' | 'docx' = 'txt') => {
     try {
-      // Simulate API delay
-      await new Promise(resolve => setTimeout(resolve, 1500));
-      
-      // Mock transcript data
-      const mockTranscripts: TranscriptWithSession[] = [
-        {
-          id: 1,
-          session_id: 'SES-2024-001',
-          transcript_json: {
-            segments: [],
-            duration: 1847,
-            language: 'English',
-            confidence_score: 0.94,
-          },
-          audio_hash: 'sha256:abc123...',
-          created_at: '2024-01-15T10:30:00Z',
-          status: 'verified',
-          session: {
-            session_id: 'SES-2024-001',
-            case_number: 'HC/2024/001',
-            judge_id: 1,
-            created_at: '2024-01-15T10:00:00Z',
-            judge: {
-              id: 1,
-              name: 'Hon. Smith',
-              email: 'judge.smith@court.ke',
-              role: 'judge',
-              created_at: '2024-01-01T00:00:00Z',
-            },
-          },
-        },
-        {
-          id: 2,
-          session_id: 'SES-2024-002',
-          transcript_json: {
-            segments: [],
-            duration: 2156,
-            language: 'English',
-            confidence_score: 0.87,
-          },
-          audio_hash: 'sha256:def456...',
-          created_at: '2024-01-14T14:45:00Z',
-          status: 'completed',
-          session: {
-            session_id: 'SES-2024-002',
-            case_number: 'HC/2024/002',
-            judge_id: 2,
-            created_at: '2024-01-14T14:30:00Z',
-            judge: {
-              id: 2,
-              name: 'Hon. Johnson',
-              email: 'judge.johnson@court.ke',
-              role: 'judge',
-              created_at: '2024-01-01T00:00:00Z',
-            },
-          },
-        },
-        {
-          id: 3,
-          session_id: 'SES-2024-003',
-          transcript_json: {
-            segments: [],
-            duration: 3241,
-            language: 'English',
-            confidence_score: 0.91,
-          },
-          audio_hash: 'sha256:ghi789...',
-          created_at: '2024-01-13T11:15:00Z',
-          status: 'processing',
-          session: {
-            session_id: 'SES-2024-003',
-            case_number: 'CRIM/2024/015',
-            judge_id: 1,
-            created_at: '2024-01-13T11:00:00Z',
-            judge: {
-              id: 1,
-              name: 'Hon. Smith',
-              email: 'judge.smith@court.ke',
-              role: 'judge',
-              created_at: '2024-01-01T00:00:00Z',
-            },
-          },
-        },
-        {
-          id: 4,
-          session_id: 'SES-2024-004',
-          transcript_json: {
-            segments: [],
-            duration: 0,
-            language: 'English',
-            confidence_score: 0,
-          },
-          audio_hash: 'sha256:jkl012...',
-          created_at: '2024-01-12T09:20:00Z',
-          status: 'failed',
-          session: {
-            session_id: 'SES-2024-004',
-            case_number: 'HC/2024/003',
-            judge_id: 2,
-            created_at: '2024-01-12T09:00:00Z',
-            judge: {
-              id: 2,
-              name: 'Hon. Johnson',
-              email: 'judge.johnson@court.ke',
-              role: 'judge',
-              created_at: '2024-01-01T00:00:00Z',
-            },
-          },
-        },
-      ];
-
-      setTranscripts(mockTranscripts);
-    } catch (error) {
-      console.error('Failed to load transcripts:', error);
-    } finally {
-      setIsLoading(false);
+      await downloadMutation.mutateAsync({ transcriptId, format });
+    } catch (error: any) {
+      console.error('Download failed:', error);
     }
   };
 
-  // Get status statistics
-  const getStatusStats = () => {
-    const stats = transcripts.reduce(
-      (acc, transcript) => {
-        acc[transcript.status] = (acc[transcript.status] || 0) + 1;
-        acc.total += 1;
-        return acc;
-      },
-      { processing: 0, completed: 0, verified: 0, failed: 0, total: 0 }
-    );
-    return stats;
-  };
-
-  const stats = getStatusStats();
-
-  if (isLoading) {
+  // Loading state
+  if (isLoadingTranscripts && currentPage === 1) {
     return (
       <div className="space-y-6">
         <div className="flex items-center justify-between">
@@ -230,6 +114,39 @@ const TranscriptListPage: React.FC = () => {
     );
   }
 
+  // Error state
+  if (transcriptsError && !transcriptsData) {
+    return (
+      <div className="space-y-6">
+        <div className="flex items-center justify-between">
+          <h1 className="text-2xl font-bold text-gray-900">Court Transcripts</h1>
+        </div>
+        <Alert 
+          type="error" 
+          title="Failed to Load Transcripts"
+          message={transcriptsError.message}
+        />
+        <div className="text-center">
+          <Button onClick={() => refetchTranscripts()}>
+            Try Again
+          </Button>
+        </div>
+      </div>
+    );
+  }
+
+  const transcripts = transcriptsData?.items || [];
+  const totalTranscripts = transcriptsData?.total || 0;
+  const currentStats = stats || {
+    total: 0,
+    processing: 0,
+    completed: 0,
+    verified: 0,
+    failed: 0,
+    total_duration: 0,
+    average_confidence: 0,
+  };
+
   return (
     <div className="space-y-6">
       {/* Page Header */}
@@ -241,42 +158,79 @@ const TranscriptListPage: React.FC = () => {
       </div>
 
       {/* Statistics Cards */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-7 gap-4">
         <Card padding="sm">
           <div className="text-center">
-            <div className="text-2xl font-bold text-court-blue">{stats.total}</div>
+            <div className="text-2xl font-bold text-court-blue">
+              {isLoadingStats ? '...' : currentStats.total}
+            </div>
             <div className="text-sm text-gray-600">Total</div>
           </div>
         </Card>
         
         <Card padding="sm">
           <div className="text-center">
-            <div className="text-2xl font-bold text-green-600">{stats.verified}</div>
+            <div className="text-2xl font-bold text-green-600">
+              {isLoadingStats ? '...' : currentStats.verified}
+            </div>
             <div className="text-sm text-gray-600">Verified</div>
           </div>
         </Card>
         
         <Card padding="sm">
           <div className="text-center">
-            <div className="text-2xl font-bold text-blue-600">{stats.completed}</div>
+            <div className="text-2xl font-bold text-blue-600">
+              {isLoadingStats ? '...' : currentStats.completed}
+            </div>
             <div className="text-sm text-gray-600">Completed</div>
           </div>
         </Card>
         
         <Card padding="sm">
           <div className="text-center">
-            <div className="text-2xl font-bold text-yellow-600">{stats.processing}</div>
+            <div className="text-2xl font-bold text-yellow-600">
+              {isLoadingStats ? '...' : currentStats.processing}
+            </div>
             <div className="text-sm text-gray-600">Processing</div>
           </div>
         </Card>
         
         <Card padding="sm">
           <div className="text-center">
-            <div className="text-2xl font-bold text-red-600">{stats.failed}</div>
+            <div className="text-2xl font-bold text-red-600">
+              {isLoadingStats ? '...' : currentStats.failed}
+            </div>
             <div className="text-sm text-gray-600">Failed</div>
           </div>
         </Card>
+
+        <Card padding="sm">
+          <div className="text-center">
+            <div className="text-xl font-bold text-purple-600">
+              {isLoadingStats ? '...' : formatDuration(currentStats.total_duration)}
+            </div>
+            <div className="text-sm text-gray-600">Total Duration</div>
+          </div>
+        </Card>
+
+        <Card padding="sm">
+          <div className="text-center">
+            <div className="text-2xl font-bold text-indigo-600">
+              {isLoadingStats ? '...' : Math.round(currentStats.average_confidence * 100)}%
+            </div>
+            <div className="text-sm text-gray-600">Avg Confidence</div>
+          </div>
+        </Card>
       </div>
+
+      {/* Error alert for stats */}
+      {statsError && (
+        <Alert 
+          type="warning" 
+          title="Statistics Unavailable"
+          message="Unable to load transcript statistics"
+        />
+      )}
 
       {/* Filters and Search */}
       <Card>
@@ -287,7 +241,7 @@ const TranscriptListPage: React.FC = () => {
               <MagnifyingGlassIcon className="absolute left-3 top-1/2 transform -translate-y-1/2 h-5 w-5 text-gray-400" />
               <Input
                 type="text"
-                placeholder="Search by case number, session ID, or judge..."
+                placeholder="Search by case number, session ID, or content..."
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 className="pl-10"
@@ -310,43 +264,121 @@ const TranscriptListPage: React.FC = () => {
             </select>
           </div>
 
-          {/* Sort By */}
-          <div className="lg:w-48">
+          {/* Sort Controls */}
+          <div className="lg:w-48 flex space-x-2">
             <select
               value={sortBy}
               onChange={(e) => setSortBy(e.target.value as any)}
-              className="block w-full rounded-md border-gray-300 shadow-sm focus:border-court-blue focus:ring-court-blue"
+              className="flex-1 rounded-md border-gray-300 shadow-sm focus:border-court-blue focus:ring-court-blue"
             >
-              <option value="date">Sort by Date</option>
-              <option value="case">Sort by Case</option>
-              <option value="status">Sort by Status</option>
+              <option value="created_at">Sort by Date</option>
+              <option value="confidence_score">Sort by Confidence</option>
+              <option value="duration">Sort by Duration</option>
             </select>
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={() => setSortOrder(sortOrder === 'asc' ? 'desc' : 'asc')}
+              className="px-3"
+            >
+              {sortOrder === 'asc' ? '↑' : '↓'}
+            </Button>
           </div>
         </div>
       </Card>
 
       {/* Transcripts List */}
-      <Card title="Transcripts" subtitle={`${filteredTranscripts.length} transcript${filteredTranscripts.length !== 1 ? 's' : ''} found`}>
-        {filteredTranscripts.length === 0 ? (
+      <Card 
+        title="Transcripts" 
+        subtitle={`${totalTranscripts} transcript${totalTranscripts !== 1 ? 's' : ''} found`}
+      >
+        {/* Loading indicator for subsequent pages */}
+        {isLoadingTranscripts && currentPage > 1 && (
+          <div className="flex items-center justify-center py-4">
+            <LoadingSpinner size="sm" text="Loading more transcripts..." />
+          </div>
+        )}
+
+        {transcripts.length === 0 ? (
           <div className="text-center py-12">
-            <DocumentTextIcon className="mx-auto h-12 w-12 text-gray-400 mb-4" />
-            <h3 className="text-lg font-medium text-gray-900 mb-2">No transcripts found</h3>
-            <p className="text-gray-600">
-              {searchQuery || statusFilter !== 'all'
-                ? 'Try adjusting your search or filter criteria.'
-                : 'No transcripts are available at the moment.'}
-            </p>
+            {isLoadingTranscripts ? (
+              <LoadingSpinner size="md" text="Loading transcripts..." />
+            ) : (
+              <>
+                <DocumentTextIcon className="mx-auto h-12 w-12 text-gray-400 mb-4" />
+                <h3 className="text-lg font-medium text-gray-900 mb-2">No transcripts found</h3>
+                <p className="text-gray-600">
+                  {searchQuery || statusFilter !== 'all'
+                    ? 'Try adjusting your search or filter criteria.'
+                    : 'No transcripts are available at the moment.'}
+                </p>
+              </>
+            )}
           </div>
         ) : (
-          <div className="space-y-4">
-            {filteredTranscripts.map((transcript) => (
-              <TranscriptItem
-                key={transcript.id}
-                transcript={transcript}
-                onView={() => navigate(buildRoute(ROUTES.TRANSCRIPT_DETAIL, { transcriptId: transcript.id.toString() }))}
-              />
-            ))}
-          </div>
+          <>
+            <div className="space-y-4">
+              {transcripts.map((transcript: TranscriptWithSession) => (
+                <TranscriptItem
+                  key={transcript.id}
+                  transcript={transcript}
+                  onView={() => navigate(buildRoute(ROUTES.TRANSCRIPT_DETAIL, { transcriptId: transcript.id.toString() }))}
+                  onDownload={(format) => handleDownload(transcript.id, format)}
+                  isDownloading={downloadMutation.isPending}
+                />
+              ))}
+            </div>
+
+            {/* Pagination */}
+            {transcriptsData && transcriptsData.total_pages > 1 && (
+              <div className="mt-6 flex items-center justify-between">
+                <div className="text-sm text-gray-700">
+                  Showing {((currentPage - 1) * 20) + 1} to {Math.min(currentPage * 20, totalTranscripts)} of {totalTranscripts} transcripts
+                </div>
+                <div className="flex space-x-2">
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    onClick={() => handlePageChange(currentPage - 1)}
+                    disabled={currentPage === 1}
+                  >
+                    Previous
+                  </Button>
+                  
+                  {/* Page numbers */}
+                  {Array.from({ length: Math.min(5, transcriptsData.total_pages) }, (_, i) => {
+                    const pageNum = currentPage <= 3 
+                      ? i + 1 
+                      : currentPage >= transcriptsData.total_pages - 2
+                      ? transcriptsData.total_pages - 4 + i
+                      : currentPage - 2 + i;
+                    
+                    if (pageNum < 1 || pageNum > transcriptsData.total_pages) return null;
+                    
+                    return (
+                      <Button
+                        key={pageNum}
+                        variant={pageNum === currentPage ? "primary" : "secondary"}
+                        size="sm"
+                        onClick={() => handlePageChange(pageNum)}
+                      >
+                        {pageNum}
+                      </Button>
+                    );
+                  })}
+                  
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    onClick={() => handlePageChange(currentPage + 1)}
+                    disabled={currentPage === transcriptsData.total_pages}
+                  >
+                    Next
+                  </Button>
+                </div>
+              </div>
+            )}
+          </>
         )}
       </Card>
     </div>
@@ -357,19 +389,28 @@ const TranscriptListPage: React.FC = () => {
 interface TranscriptItemProps {
   transcript: TranscriptWithSession;
   onView: () => void;
+  onDownload: (format: 'txt' | 'pdf' | 'docx') => void;
+  isDownloading: boolean;
 }
 
-const TranscriptItem: React.FC<TranscriptItemProps> = ({ transcript, onView }) => {
+const TranscriptItem: React.FC<TranscriptItemProps> = ({ 
+  transcript, 
+  onView, 
+  onDownload, 
+  isDownloading 
+}) => {
   const getStatusIcon = (status: string) => {
     switch (status) {
       case 'verified':
         return <CheckBadgeIcon className="h-5 w-5 text-green-500" />;
       case 'processing':
-        return <ClockIcon className="h-5 w-5 text-yellow-500" />;
+        return <ClockIcon className="h-5 w-5 text-yellow-500 animate-spin" />;
       case 'failed':
         return <ExclamationTriangleIcon className="h-5 w-5 text-red-500" />;
-      default:
+      case 'completed':
         return <DocumentTextIcon className="h-5 w-5 text-blue-500" />;
+      default:
+        return <DocumentTextIcon className="h-5 w-5 text-gray-500" />;
     }
   };
 
@@ -400,7 +441,7 @@ const TranscriptItem: React.FC<TranscriptItemProps> = ({ transcript, onView }) =
         <div className="flex-1 min-w-0">
           <div className="flex items-center space-x-3 mb-1">
             <h3 className="text-lg font-medium text-gray-900 truncate">
-              Case {transcript.session?.case_number}
+              Case {transcript.session?.case_number || 'Unknown'}
             </h3>
             <span className={clsx(
               'inline-flex px-2 py-1 text-xs font-semibold rounded-full',
@@ -429,13 +470,29 @@ const TranscriptItem: React.FC<TranscriptItemProps> = ({ transcript, onView }) =
               <span>Language: {transcript.transcript_json.language}</span>
             </div>
           )}
+
+          {transcript.status === 'processing' && (
+            <div className="mt-2 flex items-center space-x-2 text-sm text-yellow-600">
+              <PlayIcon className="h-4 w-4 animate-pulse" />
+              <span>Transcription in progress...</span>
+            </div>
+          )}
+
+          {transcript.status === 'failed' && (
+            <div className="mt-2 text-sm text-red-600">
+              Transcription failed - please retry or contact support
+            </div>
+          )}
         </div>
       </div>
 
       {/* Actions */}
       <div className="flex items-center space-x-3">
         {transcript.status === 'processing' && (
-          <div className="text-sm text-yellow-600 font-medium">Processing...</div>
+          <div className="text-sm text-yellow-600 font-medium flex items-center">
+            <div className="w-2 h-2 bg-yellow-500 rounded-full animate-pulse mr-2"></div>
+            Processing...
+          </div>
         )}
         
         {transcript.status === 'failed' && (
@@ -448,10 +505,18 @@ const TranscriptItem: React.FC<TranscriptItemProps> = ({ transcript, onView }) =
               <EyeIcon className="h-4 w-4 mr-1" />
               View
             </Button>
-            <Button variant="ghost" size="sm">
-              <ArrowDownTrayIcon className="h-4 w-4 mr-1" />
-              Download
-            </Button>
+            
+            <div className="relative">
+              <Button 
+                variant="ghost" 
+                size="sm" 
+                disabled={isDownloading}
+                onClick={() => onDownload('txt')}
+              >
+                <ArrowDownTrayIcon className="h-4 w-4 mr-1" />
+                {isDownloading ? 'Downloading...' : 'Download'}
+              </Button>
+            </div>
           </>
         )}
       </div>

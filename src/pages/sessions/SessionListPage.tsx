@@ -1,191 +1,132 @@
 // src/pages/sessions/SessionListPage.tsx
-import React, { useState, useEffect } from 'react';
+import React, { useState, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   MagnifyingGlassIcon,
   PlusIcon,
   CalendarIcon,
+  UserIcon,
   DocumentTextIcon,
   EyeIcon,
   ClockIcon,
+  ExclamationCircleIcon,
 } from '@heroicons/react/24/outline';
 import { Button } from '../../components/common/Button';
 import { Input } from '../../components/common/Input';
 import { Card } from '../../components/common/Card';
 import { LoadingSpinner } from '../../components/common/LoadingSpinner';
+import { Alert } from '../../components/common/Alert';
 import { useAuth } from '../../contexts/AuthContext';
-import { CourtSession } from '../../types/session.types';
-import { User } from '../../types/user.types';
+import { useSessions, useSessionStats, useJudges } from '../../hooks/useSessions';
+import { usePolling } from '../../hooks/usePolling';
+import { SessionWithMetrics } from '../../services/session.service';
 import { formatDate } from '../../utils/format.utils';
 import { hasPermission } from '../../utils/auth.utils';
 import { ROUTES, buildRoute } from '../../constants/routes.constants';
 import { SESSION_STATUS_COLORS } from '../../constants/session.constants';
 import { clsx } from 'clsx';
 
-interface SessionWithMetrics extends CourtSession {
-  status: 'scheduled' | 'in_progress' | 'completed' | 'cancelled';
-  transcriptCount: number;
-  lastActivity: string;
-  participants: number;
-}
-
 const SessionListPage: React.FC = () => {
   const navigate = useNavigate();
   const { user } = useAuth();
-
-  const [sessions, setSessions] = useState<SessionWithMetrics[]>([]);
-  const [filteredSessions, setFilteredSessions] = useState<SessionWithMetrics[]>([]);
-  const [judges, setJudges] = useState<User[]>([]);
-  const [isLoading, setIsLoading] = useState(true);
+  
+  // State for filters
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<string>('all');
   const [judgeFilter, setJudgeFilter] = useState<string>('all');
   const [dateRange, setDateRange] = useState<string>('all');
-  const [sortBy, setSortBy] = useState<'date' | 'case' | 'status' | 'activity'>('date');
+  const [sortBy, setSortBy] = useState<'created_at' | 'case_number' | 'status'>('created_at');
+  const [sortOrder, setSortOrder] = useState<'asc' | 'desc'>('desc');
+  const [currentPage, setCurrentPage] = useState(1);
 
-  useEffect(() => {
-    loadSessions();
-    loadJudges();
-  }, []);
+  // Memoized query parameters
+  const queryParams = useMemo(() => {
+    const params: any = {
+      page: currentPage,
+      per_page: 20,
+      sort_by: sortBy,
+      sort_order: sortOrder,
+    };
 
-  useEffect(() => {
-    let filtered = [...sessions];
+    if (searchQuery.trim()) params.search = searchQuery.trim();
+    if (statusFilter !== 'all') params.status = statusFilter;
+    if (judgeFilter !== 'all') params.judge_id = parseInt(judgeFilter);
 
-    if (searchQuery) {
-      const q = searchQuery.toLowerCase();
-      filtered = filtered.filter(
-        (session) =>
-          session.case_number.toLowerCase().includes(q) ||
-          session.session_id.toLowerCase().includes(q) ||
-          session.judge?.email.toLowerCase().includes(q)
-      );
-    }
-
-    if (statusFilter !== 'all') {
-      filtered = filtered.filter((session) => session.status === statusFilter);
-    }
-
-    if (judgeFilter !== 'all') {
-      filtered = filtered.filter((session) => session.judge_id.toString() === judgeFilter);
-    }
-
+    // Handle date range
     if (dateRange !== 'all') {
       const now = new Date();
-      const cutoffDate = new Date();
+      let dateFrom: Date;
+      
       switch (dateRange) {
         case 'today':
-          cutoffDate.setHours(0, 0, 0, 0);
+          dateFrom = new Date(now);
+          dateFrom.setHours(0, 0, 0, 0);
           break;
         case 'week':
-          cutoffDate.setDate(now.getDate() - 7);
+          dateFrom = new Date(now);
+          dateFrom.setDate(now.getDate() - 7);
           break;
         case 'month':
-          cutoffDate.setMonth(now.getMonth() - 1);
+          dateFrom = new Date(now);
+          dateFrom.setMonth(now.getMonth() - 1);
           break;
-      }
-      filtered = filtered.filter((session) => new Date(session.created_at) >= cutoffDate);
-    }
-
-    filtered.sort((a, b) => {
-      switch (sortBy) {
-        case 'case':
-          return a.case_number.localeCompare(b.case_number);
-        case 'status':
-          return a.status.localeCompare(b.status);
-        case 'activity':
-          return new Date(b.lastActivity).getTime() - new Date(a.lastActivity).getTime();
-        case 'date':
         default:
-          return new Date(b.created_at).getTime() - new Date(a.created_at).getTime();
+          dateFrom = new Date(now);
       }
-    });
-
-    setFilteredSessions(filtered);
-  }, [sessions, searchQuery, statusFilter, judgeFilter, dateRange, sortBy]);
-
-  const loadSessions = async () => {
-    setIsLoading(true);
-    try {
-      await new Promise((resolve) => setTimeout(resolve, 800));
-      const mockSessions: SessionWithMetrics[] = [
-        {
-          session_id: 'SES-2024-001',
-          case_number: 'HC/2024/001',
-          judge_id: 1,
-          created_at: '2024-01-15T10:00:00Z',
-          judge: { id: 1, name: 'Hon. Smith', email: 'judge.smith@court.ke', role: 'judge', created_at: '2024-01-01T00:00:00Z' },
-          status: 'completed',
-          transcriptCount: 2,
-          lastActivity: '2024-01-15T12:30:00Z',
-          participants: 4,
-        },
-        {
-          session_id: 'SES-2024-002',
-          case_number: 'HC/2024/002',
-          judge_id: 2,
-          created_at: '2024-01-14T14:30:00Z',
-          judge: { id: 2, name: 'Hon. Johnson', email: 'judge.johnson@court.ke', role: 'judge', created_at: '2024-01-01T00:00:00Z' },
-          status: 'in_progress',
-          transcriptCount: 1,
-          lastActivity: '2024-01-14T16:45:00Z',
-          participants: 3,
-        },
-        {
-          session_id: 'SES-2024-003',
-          case_number: 'CRIM/2024/015',
-          judge_id: 1,
-          created_at: '2024-01-13T11:00:00Z',
-          judge: { id: 1, name: 'Hon. Smith', email: 'judge.smith@court.ke', role: 'judge', created_at: '2024-01-01T00:00:00Z' },
-          status: 'scheduled',
-          transcriptCount: 0,
-          lastActivity: '2024-01-13T11:00:00Z',
-          participants: 2,
-        },
-        {
-          session_id: 'SES-2024-004',
-          case_number: 'HC/2024/003',
-          judge_id: 2,
-          created_at: '2024-01-12T09:00:00Z',
-          judge: { id: 2, name: 'Hon. Johnson', email: 'judge.johnson@court.ke', role: 'judge', created_at: '2024-01-01T00:00:00Z' },
-          status: 'completed',
-          transcriptCount: 3,
-          lastActivity: '2024-01-12T11:45:00Z',
-          participants: 5,
-        },
-      ];
-      setSessions(mockSessions);
-    } catch (err) {
-      console.error('Failed to load sessions:', err);
-    } finally {
-      setIsLoading(false);
+      
+      params.date_from = dateFrom.toISOString().split('T')[0];
     }
-  };
 
-  const loadJudges = async () => {
-    try {
-      const mockJudges: User[] = [
-        { id: 1, name: 'Hon. Smith', email: 'judge.smith@court.ke', role: 'judge', created_at: '2024-01-01T00:00:00Z' },
-        { id: 2, name: 'Hon. Johnson', email: 'judge.johnson@court.ke', role: 'judge', created_at: '2024-01-01T00:00:00Z' },
-      ];
-      setJudges(mockJudges);
-    } catch (err) {
-      console.error('Failed to load judges:', err);
-    }
-  };
+    return params;
+  }, [searchQuery, statusFilter, judgeFilter, dateRange, sortBy, sortOrder, currentPage]);
 
-  const stats = sessions.reduce(
-    (acc, session) => {
-      acc[session.status] = (acc[session.status] || 0) + 1;
-      acc.total += 1;
-      acc.totalTranscripts += session.transcriptCount;
-      return acc;
-    },
-    { scheduled: 0, in_progress: 0, completed: 0, cancelled: 0, total: 0, totalTranscripts: 0 }
-  );
+  // API queries
+  const {
+    data: sessionsData,
+    isLoading: isLoadingSessions,
+    error: sessionsError,
+    refetch: refetchSessions
+  } = useSessions(queryParams);
 
+  const {
+    data: stats,
+    isLoading: isLoadingStats,
+    error: statsError
+  } = useSessionStats();
+
+  const {
+    data: judges,
+    isLoading: isLoadingJudges
+  } = useJudges();
+
+  // Enable polling for real-time updates
+  usePolling(true, 60000); // Poll every minute
+
+  // Reset page when filters change
+  React.useEffect(() => {
+    setCurrentPage(1);
+  }, [searchQuery, statusFilter, judgeFilter, dateRange, sortBy, sortOrder]);
+
+  // Check permissions
   const canCreateSession = user && hasPermission(user.role, 'create_sessions');
 
-  if (isLoading) {
+  // Handle pagination
+  const handlePageChange = (newPage: number) => {
+    setCurrentPage(newPage);
+  };
+
+  // Handle sort change
+  const handleSortChange = (newSortBy: typeof sortBy) => {
+    if (newSortBy === sortBy) {
+      setSortOrder(sortOrder === 'asc' ? 'desc' : 'asc');
+    } else {
+      setSortBy(newSortBy);
+      setSortOrder('desc');
+    }
+  };
+
+  // Loading state
+  if (isLoadingSessions && currentPage === 1) {
     return (
       <div className="space-y-6">
         <div className="flex items-center justify-between">
@@ -197,6 +138,38 @@ const SessionListPage: React.FC = () => {
       </div>
     );
   }
+
+  // Error state
+  if (sessionsError && !sessionsData) {
+    return (
+      <div className="space-y-6">
+        <div className="flex items-center justify-between">
+          <h1 className="text-2xl font-bold text-gray-900">Court Sessions</h1>
+        </div>
+        <Alert 
+          type="error" 
+          title="Failed to Load Sessions"
+          message={sessionsError.message}
+        />
+        <div className="text-center">
+          <Button onClick={() => refetchSessions()}>
+            Try Again
+          </Button>
+        </div>
+      </div>
+    );
+  }
+
+  const sessions = sessionsData?.items || [];
+  const totalSessions = sessionsData?.total || 0;
+  const currentStats = stats || {
+    total: 0,
+    scheduled: 0,
+    in_progress: 0,
+    completed: 0,
+    cancelled: 0,
+    total_transcripts: 0,
+  };
 
   return (
     <div className="space-y-6">
@@ -218,49 +191,77 @@ const SessionListPage: React.FC = () => {
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-4">
         <Card padding="sm">
           <div className="text-center">
-            <div className="text-2xl font-bold text-court-blue">{stats.total}</div>
+            <div className="text-2xl font-bold text-court-blue">
+              {isLoadingStats ? '...' : currentStats.total}
+            </div>
             <div className="text-sm text-gray-600">Total Sessions</div>
           </div>
         </Card>
+        
         <Card padding="sm">
           <div className="text-center">
-            <div className="text-2xl font-bold text-purple-600">{stats.totalTranscripts}</div>
-            <div className="text-sm text-gray-600">Transcripts</div>
-          </div>
-        </Card>
-        <Card padding="sm">
-          <div className="text-center">
-            <div className="text-2xl font-bold text-green-600">{stats.completed}</div>
+            <div className="text-2xl font-bold text-green-600">
+              {isLoadingStats ? '...' : currentStats.completed}
+            </div>
             <div className="text-sm text-gray-600">Completed</div>
           </div>
         </Card>
+        
         <Card padding="sm">
           <div className="text-center">
-            <div className="text-2xl font-bold text-yellow-600">{stats.in_progress}</div>
+            <div className="text-2xl font-bold text-yellow-600">
+              {isLoadingStats ? '...' : currentStats.in_progress}
+            </div>
             <div className="text-sm text-gray-600">In Progress</div>
           </div>
         </Card>
+        
         <Card padding="sm">
           <div className="text-center">
-            <div className="text-2xl font-bold text-blue-600">{stats.scheduled}</div>
+            <div className="text-2xl font-bold text-blue-600">
+              {isLoadingStats ? '...' : currentStats.scheduled}
+            </div>
             <div className="text-sm text-gray-600">Scheduled</div>
           </div>
         </Card>
+        
         <Card padding="sm">
           <div className="text-center">
-            <div className="text-2xl font-bold text-red-600">{stats.cancelled}</div>
+            <div className="text-2xl font-bold text-red-600">
+              {isLoadingStats ? '...' : currentStats.cancelled}
+            </div>
             <div className="text-sm text-gray-600">Cancelled</div>
+          </div>
+        </Card>
+        
+        <Card padding="sm">
+          <div className="text-center">
+            <div className="text-2xl font-bold text-purple-600">
+              {isLoadingStats ? '...' : currentStats.total_transcripts}
+            </div>
+            <div className="text-sm text-gray-600">Transcripts</div>
           </div>
         </Card>
       </div>
 
+      {/* Error alert for stats */}
+      {statsError && (
+        <Alert 
+          type="warning" 
+          title="Statistics Unavailable"
+          message="Unable to load session statistics"
+        />
+      )}
+
       {/* Filters and Search */}
       <Card>
         <div className="space-y-4">
+          {/* Top Row - Search and Primary Filters */}
           <div className="flex flex-col lg:flex-row gap-4">
+            {/* Search */}
             <div className="flex-1">
               <div className="relative">
-                <MagnifyingGlassIcon className="absolute left-3 top-1/2 -translate-y-1/2 h-5 w-5 text-gray-400" />
+                <MagnifyingGlassIcon className="absolute left-3 top-1/2 transform -translate-y-1/2 h-5 w-5 text-gray-400" />
                 <Input
                   type="text"
                   placeholder="Search by case number, session ID, or judge..."
@@ -271,6 +272,7 @@ const SessionListPage: React.FC = () => {
               </div>
             </div>
 
+            {/* Status Filter */}
             <div className="lg:w-48">
               <select
                 value={statusFilter}
@@ -286,22 +288,31 @@ const SessionListPage: React.FC = () => {
             </div>
           </div>
 
+          {/* Bottom Row - Secondary Filters */}
           <div className="flex flex-col lg:flex-row gap-4">
+            {/* Judge Filter */}
             <div className="lg:w-64">
-              <select
-                value={judgeFilter}
-                onChange={(e) => setJudgeFilter(e.target.value)}
-                className="block w-full rounded-md border-gray-300 shadow-sm focus:border-court-blue focus:ring-court-blue"
-              >
-                <option value="all">All Judges</option>
-                {judges.map((judge) => (
-                  <option key={judge.id} value={judge.id.toString()}>
-                    {judge.email}
-                  </option>
-                ))}
-              </select>
+              {isLoadingJudges ? (
+                <div className="flex items-center justify-center py-2">
+                  <LoadingSpinner size="sm" />
+                </div>
+              ) : (
+                <select
+                  value={judgeFilter}
+                  onChange={(e) => setJudgeFilter(e.target.value)}
+                  className="block w-full rounded-md border-gray-300 shadow-sm focus:border-court-blue focus:ring-court-blue"
+                >
+                  <option value="all">All Judges</option>
+                  {judges?.map(judge => (
+                    <option key={judge.id} value={judge.id.toString()}>
+                      {judge.email}
+                    </option>
+                  ))}
+                </select>
+              )}
             </div>
 
+            {/* Date Range Filter */}
             <div className="lg:w-48">
               <select
                 value={dateRange}
@@ -315,61 +326,133 @@ const SessionListPage: React.FC = () => {
               </select>
             </div>
 
-            <div className="lg:w-48">
+            {/* Sort Controls */}
+            <div className="lg:w-48 flex space-x-2">
               <select
                 value={sortBy}
                 onChange={(e) => setSortBy(e.target.value as any)}
-                className="block w-full rounded-md border-gray-300 shadow-sm focus:border-court-blue focus:ring-court-blue"
+                className="flex-1 rounded-md border-gray-300 shadow-sm focus:border-court-blue focus:ring-court-blue"
               >
-                <option value="date">Sort by Date</option>
-                <option value="case">Sort by Case</option>
+                <option value="created_at">Sort by Date</option>
+                <option value="case_number">Sort by Case</option>
                 <option value="status">Sort by Status</option>
-                <option value="activity">Sort by Activity</option>
               </select>
+              <Button
+                variant="secondary"
+                size="sm"
+                onClick={() => setSortOrder(sortOrder === 'asc' ? 'desc' : 'asc')}
+                className="px-3"
+              >
+                {sortOrder === 'asc' ? '↑' : '↓'}
+              </Button>
             </div>
           </div>
         </div>
       </Card>
 
       {/* Sessions List */}
-      <Card
-        title="Sessions"
-        subtitle={`${filteredSessions.length} session${filteredSessions.length !== 1 ? 's' : ''} found`}
+      <Card 
+        title="Sessions" 
+        subtitle={`${totalSessions} session${totalSessions !== 1 ? 's' : ''} found`}
       >
-        {filteredSessions.length === 0 ? (
+        {/* Loading indicator for subsequent pages */}
+        {isLoadingSessions && currentPage > 1 && (
+          <div className="flex items-center justify-center py-4">
+            <LoadingSpinner size="sm" text="Loading more sessions..." />
+          </div>
+        )}
+
+        {sessions.length === 0 ? (
           <div className="text-center py-12">
-            <CalendarIcon className="mx-auto h-12 w-12 text-gray-400 mb-4" />
-            <h3 className="text-lg font-medium text-gray-900 mb-2">No sessions found</h3>
-            <p className="text-gray-600 mb-4">
-              {searchQuery || statusFilter !== 'all' || judgeFilter !== 'all' || dateRange !== 'all'
-                ? 'Try adjusting your search or filter criteria.'
-                : 'No sessions are available at the moment.'}
-            </p>
-            {canCreateSession && (
-              <Button onClick={() => navigate('/sessions/new')}>
-                <PlusIcon className="h-5 w-5 mr-2" />
-                Create New Session
-              </Button>
+            {isLoadingSessions ? (
+              <LoadingSpinner size="md" text="Loading sessions..." />
+            ) : (
+              <>
+                <CalendarIcon className="mx-auto h-12 w-12 text-gray-400 mb-4" />
+                <h3 className="text-lg font-medium text-gray-900 mb-2">No sessions found</h3>
+                <p className="text-gray-600 mb-4">
+                  {searchQuery || statusFilter !== 'all' || judgeFilter !== 'all' || dateRange !== 'all'
+                    ? 'Try adjusting your search or filter criteria.'
+                    : 'No sessions are available at the moment.'}
+                </p>
+                {canCreateSession && (
+                  <Button onClick={() => navigate('/sessions/new')}>
+                    <PlusIcon className="h-5 w-5 mr-2" />
+                    Create New Session
+                  </Button>
+                )}
+              </>
             )}
           </div>
         ) : (
-          <div className="space-y-4">
-            {filteredSessions.map((session) => (
-              <SessionItem
-                key={session.session_id}
-                session={session}
-                onView={() =>
-                  navigate(buildRoute(ROUTES.SESSION_DETAIL, { sessionId: session.session_id }))
-                }
-              />
-            ))}
-          </div>
+          <>
+            <div className="space-y-4">
+              {sessions.map((session: SessionWithMetrics) => (
+                <SessionItem
+                  key={session.session_id}
+                  session={session}
+                  onView={() => navigate(buildRoute(ROUTES.SESSION_DETAIL, { sessionId: session.session_id }))}
+                />
+              ))}
+            </div>
+
+            {/* Pagination */}
+            {sessionsData && sessionsData.total_pages > 1 && (
+              <div className="mt-6 flex items-center justify-between">
+                <div className="text-sm text-gray-700">
+                  Showing {((currentPage - 1) * 20) + 1} to {Math.min(currentPage * 20, totalSessions)} of {totalSessions} sessions
+                </div>
+                <div className="flex space-x-2">
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    onClick={() => handlePageChange(currentPage - 1)}
+                    disabled={currentPage === 1}
+                  >
+                    Previous
+                  </Button>
+                  
+                  {/* Page numbers */}
+                  {Array.from({ length: Math.min(5, sessionsData.total_pages) }, (_, i) => {
+                    const pageNum = currentPage <= 3 
+                      ? i + 1 
+                      : currentPage >= sessionsData.total_pages - 2
+                      ? sessionsData.total_pages - 4 + i
+                      : currentPage - 2 + i;
+                    
+                    if (pageNum < 1 || pageNum > sessionsData.total_pages) return null;
+                    
+                    return (
+                      <Button
+                        key={pageNum}
+                        variant={pageNum === currentPage ? "primary" : "secondary"}
+                        size="sm"
+                        onClick={() => handlePageChange(pageNum)}
+                      >
+                        {pageNum}
+                      </Button>
+                    );
+                  })}
+                  
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    onClick={() => handlePageChange(currentPage + 1)}
+                    disabled={currentPage === sessionsData.total_pages}
+                  >
+                    Next
+                  </Button>
+                </div>
+              </div>
+            )}
+          </>
         )}
       </Card>
     </div>
   );
 };
 
+// Individual session item component
 interface SessionItemProps {
   session: SessionWithMetrics;
   onView: () => void;
@@ -381,11 +464,11 @@ const SessionItem: React.FC<SessionItemProps> = ({ session, onView }) => {
       case 'completed':
         return <DocumentTextIcon className="h-5 w-5 text-green-500" />;
       case 'in_progress':
-        return <ClockIcon className="h-5 w-5 text-yellow-500" />;
+        return <ClockIcon className="h-5 w-5 text-yellow-500 animate-pulse" />;
       case 'scheduled':
         return <CalendarIcon className="h-5 w-5 text-blue-500" />;
       case 'cancelled':
-        return <ClockIcon className="h-5 w-5 text-red-500" />;
+        return <ExclamationCircleIcon className="h-5 w-5 text-red-500" />;
       default:
         return <CalendarIcon className="h-5 w-5 text-gray-500" />;
     }
@@ -407,43 +490,68 @@ const SessionItem: React.FC<SessionItemProps> = ({ session, onView }) => {
   };
 
   return (
-    <div className="flex items-center justify-between p-4 border border-gray-200 rounded-lg hover:bg-gray-50 transition-colors">
+    <div className="flex items-center justify-between p-4 border border-gray-200 rounded-lg hover:bg-gray-50 transition-colors cursor-pointer"
+         onClick={onView}>
       <div className="flex items-center space-x-4 flex-1">
-        <div className="flex-shrink-0">{getStatusIcon(session.status)}</div>
+        {/* Status Icon */}
+        <div className="flex-shrink-0">
+          {getStatusIcon(session.status)}
+        </div>
+
+        {/* Session Info */}
         <div className="flex-1 min-w-0">
           <div className="flex items-center space-x-3 mb-1">
-            <h3 className="text-lg font-medium text-gray-900 truncate">Case {session.case_number}</h3>
-            <span
-              className={clsx(
-                'inline-flex px-2 py-1 text-xs font-semibold rounded-full',
-                SESSION_STATUS_COLORS[session.status as keyof typeof SESSION_STATUS_COLORS] ||
-                  'bg-gray-100 text-gray-800'
-              )}
-            >
+            <h3 className="text-lg font-medium text-gray-900 truncate">
+              Case {session.case_number}
+            </h3>
+            <span className={clsx(
+              'inline-flex px-2 py-1 text-xs font-semibold rounded-full',
+              SESSION_STATUS_COLORS[session.status as keyof typeof SESSION_STATUS_COLORS] || 'bg-gray-100 text-gray-800'
+            )}>
               {getStatusLabel(session.status)}
             </span>
           </div>
-
+          
           <div className="grid grid-cols-1 md:grid-cols-4 gap-2 text-sm text-gray-600">
             <div>
               <span className="font-medium">Session:</span> {session.session_id}
             </div>
             <div>
-              <span className="font-medium">Judge:</span> {session.judge?.email || 'N/A'}
+              <span className="font-medium">Judge:</span> {session.judge?.email || 'Not assigned'}
             </div>
             <div>
-              <span className="font-medium">Date:</span> {formatDate(session.created_at, 'PPP p')}
+              <span className="font-medium">Created:</span> {formatDate(session.created_at, 'PPp')}
             </div>
             <div>
-              <span className="font-medium">Participants:</span> {session.participants}
+              <span className="font-medium">Last Activity:</span> {formatDate(session.last_activity, 'PPp')}
             </div>
+          </div>
+
+          <div className="mt-2 flex items-center space-x-4 text-xs text-gray-500">
+            <span>{session.transcript_count} transcript{session.transcript_count !== 1 ? 's' : ''}</span>
+            <span>{session.participant_count} participant{session.participant_count !== 1 ? 's' : ''}</span>
+            {session.status === 'in_progress' && (
+              <span className="inline-flex items-center">
+                <div className="w-2 h-2 bg-yellow-400 rounded-full animate-pulse mr-1"></div>
+                Live
+              </span>
+            )}
           </div>
         </div>
       </div>
-      <div className="ml-4 flex-shrink-0">
-        <Button variant="ghost" onClick={onView} className="flex items-center">
-        <EyeIcon className="w-4 h-4 mr-2" />
-        View
+
+      {/* Actions */}
+      <div className="flex items-center space-x-3">
+        <Button 
+          variant="secondary" 
+          size="sm" 
+          onClick={(e) => {
+            e.stopPropagation();
+            onView();
+          }}
+        >
+          <EyeIcon className="h-4 w-4 mr-1" />
+          View Details
         </Button>
       </div>
     </div>
